@@ -6,7 +6,7 @@
  */
 
 const SHEET_NAME = 'games';
-const HEADERS = ['id', 'code', 'name', 'w', 'h', 'timeLimitSec', 'regions', 'originalUrl', 'modifiedUrl', 'createdAt', 'approved'];
+const HEADERS = ['id', 'code', 'name', 'w', 'h', 'timeLimitSec', 'regions', 'originalUrl', 'modifiedUrl', 'createdAt', 'approved', 'likes'];
 const COL = {}; HEADERS.forEach(function (h, i) { COL[h] = i; });
 
 /* ---------- 처음 한 번만 실행하는 준비 함수 ---------- */
@@ -44,6 +44,7 @@ const ACTIONS = {
   delete: delete_,
   adminLogin: adminLogin_,
   approve: approve_,
+  like: like_,
 };
 
 function out_(obj) {
@@ -61,6 +62,8 @@ function sheet_() {
     sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sh.setFrozenRows(1);
   }
+  // 예전에 만든 시트에는 'likes' 칸이 없으니 머리글을 채워 둠
+  if (sh.getRange(1, COL.likes + 1).getValue() !== 'likes') sh.getRange(1, COL.likes + 1).setValue('likes');
   // id, code 칸이 숫자나 날짜로 바뀌지 않도록 '텍스트' 형식으로 고정
   sh.getRange(1, 1, sh.getMaxRows(), 2).setNumberFormat('@');
   return sh;
@@ -149,7 +152,7 @@ function list_(req) {
     if (!r[COL.id]) continue;
     const ok = isApproved_(r);
     if (!ok && !admin && !codeMatches_(r, mine[String(r[COL.id])])) continue;
-    games.push({ id: String(r[COL.id]), name: String(r[COL.name] || ''), approved: ok, createdAt: Number(r[COL.createdAt]) || 0 });
+    games.push({ id: String(r[COL.id]), name: String(r[COL.name] || ''), approved: ok, createdAt: Number(r[COL.createdAt]) || 0, likes: Number(r[COL.likes]) || 0 });
   }
   games.sort(function (a, b) { return b.createdAt - a.createdAt; });
   return { games: games };
@@ -165,6 +168,7 @@ function get_(req) {
     name: String(r[COL.name] || ''),
     w: Number(r[COL.w]), h: Number(r[COL.h]),
     timeLimitSec: Number(r[COL.timeLimitSec]),
+    likes: Number(r[COL.likes]) || 0,
     regions: JSON.parse(r[COL.regions]),
     originalUrl: fileToDataUrl_(r[COL.originalUrl]),
     modifiedUrl: fileToDataUrl_(r[COL.modifiedUrl]),
@@ -191,7 +195,7 @@ function save_(req) {
   const f2 = folder.createFile(Utilities.newBlob(Utilities.base64Decode(mod.b64), mod.mime, id + '_modified' + ext(mod.mime)));
 
   withLock_(function () {
-    sheet_().appendRow([id, code, name, w, h, timeLimitSec, JSON.stringify(regions), f1.getUrl(), f2.getUrl(), Date.now(), approved]);
+    sheet_().appendRow([id, code, name, w, h, timeLimitSec, JSON.stringify(regions), f1.getUrl(), f2.getUrl(), Date.now(), approved, 0]);
   });
   return { id: id, code: code, approved: approved };
 }
@@ -233,6 +237,19 @@ function approve_(req) {
     if (!found) throw new Error('not-found');
     sh.getRange(found.index, COL.approved + 1).setValue(true);
     return {};
+  });
+}
+
+// 추천(하트): delta 가 1 이면 추천, -1 이면 추천 취소. 승인된 게임만, 0 아래로는 내려가지 않음
+function like_(req) {
+  const sh = sheet_();
+  return withLock_(function () {
+    const found = findRow_(sh, req.id);
+    if (!found || !isApproved_(found.row)) throw new Error('not-found');
+    const delta = Number(req.delta) >= 0 ? 1 : -1;
+    const now = Math.max(0, (Number(found.row[COL.likes]) || 0) + delta);
+    sh.getRange(found.index, COL.likes + 1).setValue(now);
+    return { likes: now };
   });
 }
 

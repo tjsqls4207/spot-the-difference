@@ -200,6 +200,16 @@
   header.top{gap:12px;}
   #admin-link{cursor:pointer; font-size:12px; white-space:nowrap;}
   .game-row .game-name{flex:1 1 200px; min-width:0;}
+  .rank-wrap{margin-top:18px;}
+  .rank-wrap h3{margin:0 0 10px; font-size:17px;}
+  .rank-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px;}
+  .rank-card{border:1.5px solid var(--line); border-radius:14px; padding:12px; background:#fffdf8; display:flex; flex-direction:column; gap:6px;}
+  .rank-card .medal{font-size:26px; line-height:1;}
+  .rank-card .rname{font-weight:800; font-size:15px;}
+  .rank-card .rlikes{font-size:13px; color:var(--coral-deep); font-weight:700;}
+  .like-btn{background:transparent; border:1.5px solid var(--line); border-radius:20px; padding:6px 12px; font-size:13px; font-weight:700; cursor:pointer; color:var(--muted); font-family:inherit;}
+  .like-btn.on{color:var(--coral-deep); border-color:var(--coral); background:#fff6f2;}
+  .like-btn:disabled{opacity:.5; cursor:not-allowed;}
   .pending-tag{display:inline-block; font-size:11px; font-weight:700; color:var(--coral-deep); background:#fff6f2; border:1px solid #f2d5c9; border-radius:20px; padding:2px 8px; margin-left:6px; vertical-align:middle;}
 
 </style>
@@ -284,6 +294,32 @@ function apiErrorText(err){
   if(m === 'admin-only') return '관리자만 할 수 있어요.';
   if(err instanceof TypeError) return '서버에 연결하지 못했어요. 인터넷 연결과 Apps Script 배포 설정(액세스: 모든 사용자)을 확인해 주세요.';
   return '문제가 생겼어요: ' + m;
+}
+
+/* ---------------- 추천(하트): 이 기기에서 눌렀는지 기억 ---------------- */
+function getLiked(){ try{ return JSON.parse(localStorage.getItem('sd_liked') || '{}') || {}; }catch(e){ return {}; } }
+function setLiked(id, on){
+  const m = getLiked(); if(on) m[id] = 1; else delete m[id];
+  try{ localStorage.setItem('sd_liked', JSON.stringify(m)); }catch(e){}
+}
+function likeLabel(on, n){ return (on ? '♥ 추천함' : '♡ 추천') + ' ' + n; }
+// 하트 버튼 하나를 만들어 돌려줌. g 는 {id, likes}
+function makeLikeButton(g){
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'like-btn';
+  const paint = ()=>{ const on = !!getLiked()[g.id]; b.classList.toggle('on', on); b.textContent = likeLabel(on, g.likes || 0); };
+  paint();
+  b.onclick = async ()=>{
+    const wasOn = !!getLiked()[g.id];
+    b.disabled = true;
+    try{
+      const r = await api('like', { id: g.id, delta: wasOn ? -1 : 1 });
+      g.likes = r.likes; setLiked(g.id, !wasOn); paint();
+      notify(wasOn ? '추천을 취소했어요.' : '추천했어요!');
+    }catch(err){ console.error(err); notify(apiErrorText(err)); }
+    b.disabled = false;
+  };
+  return b;
 }
 
 /* ---------------- 관리자 / 내가 만든 게임 기억 ---------------- */
@@ -513,6 +549,31 @@ function renderHome(){
   `;
   document.getElementById('go-make').onclick = ()=>{ resetTeacherState(); state.mode='teacher-setup'; render(); };
   document.getElementById('go-play').onclick = ()=>{ state.mode='game-list'; render(); };
+  renderTopRank();
+}
+
+// 추천을 많이 받은 게임 1~3위 (추천이 1개도 없으면 보이지 않음)
+async function renderTopRank(){
+  let games;
+  try{ games = (await api('list', {})).games || []; }catch(err){ return; }
+  if(state.mode !== 'home') return;
+  const top = games.filter(g=> g.approved !== false && (g.likes||0) > 0)
+    .sort((a,b)=> (b.likes - a.likes) || (b.createdAt - a.createdAt)).slice(0,3);
+  if(!top.length) return;
+  const card = document.querySelector('#app .card'); if(!card) return;
+  const medals = ['🥇','🥈','🥉'];
+  const wrap = document.createElement('div');
+  wrap.className = 'rank-wrap';
+  wrap.innerHTML = '<h3>⭐ 추천 게임 랭킹</h3><div class="rank-grid"></div>';
+  const grid = wrap.querySelector('.rank-grid');
+  top.forEach((g,i)=>{
+    const c = document.createElement('div');
+    c.className = 'rank-card';
+    c.innerHTML = `<div class="medal">${medals[i]}</div><div class="rname">${escapeHtml(g.name || '(제목 없음)')}</div><div class="rlikes">♥ ${g.likes}명이 추천</div><button class="btn coral small" type="button">게임하기</button>`;
+    c.querySelector('button').onclick = (e)=> startStudentGame(g.id, e.currentTarget);
+    grid.appendChild(c);
+  });
+  card.appendChild(wrap);
 }
 
 function resetTeacherState(){
@@ -1086,6 +1147,7 @@ function renderRowActions(row, g){
     ${admin.pw && g.approved === false ? '<button class="btn coral small" data-act="approve" type="button">승인</button>' : ''}
     ${admin.pw ? '<button class="btn danger small" data-act="del" type="button">삭제</button>' : ''}
   `;
+  if(g.approved !== false){ actions.prepend(makeLikeButton(g)); }
   actions.querySelector('[data-act="play"]').onclick = (e)=> startStudentGame(g.id, e.currentTarget);
   actions.querySelector('[data-act="edit"]').onclick = (e)=>{
     const mine = getMine()[g.id];
@@ -1429,6 +1491,7 @@ function renderStudentResult(){
           <button class="btn coral" id="retry">같은 게임 다시하기</button>
           <button class="btn ghost" id="home">게임 목록</button>
         </div>
+        <div class="row" style="justify-content:center; margin-top:12px;" id="like-slot"></div>
       </div>
     </div>
   `;
@@ -1441,6 +1504,7 @@ function renderStudentResult(){
     render();
   };
   document.getElementById('home').onclick = ()=>{ state.mode='game-list'; render(); };
+  if(g.id){ document.getElementById('like-slot').appendChild(makeLikeButton({ id: g.id, likes: g.likes || 0 })); }
 }
 
 
