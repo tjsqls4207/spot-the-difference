@@ -211,6 +211,9 @@ function update_(req) {
     const regions = cleanRegions_(req.regions, Number(found.row[COL.w]), Number(found.row[COL.h]));
     sh.getRange(found.index, COL.name + 1).setValue(name);
     sh.getRange(found.index, COL.regions + 1).setValue(JSON.stringify(regions));
+    if (req.timeLimitSec !== undefined) {
+      sh.getRange(found.index, COL.timeLimitSec + 1).setValue(Math.max(10, Math.min(3600, Math.round(Number(req.timeLimitSec)))));
+    }
     return {};
   });
 }

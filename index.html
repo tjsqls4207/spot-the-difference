@@ -626,15 +626,11 @@ function renderTeacherSetup(){
       <h2>2. 게임 설정</h2>
       <div class="field">
         <label>게임 이름 <span class="sub">(목록에 이 제목으로 보여요)</span></label>
-        <input type="text" id="game-name" maxlength="40" placeholder="예: 3-3반 교실 사진" value="${escapeHtml(state.gameName)}">
+        <input type="text" id="game-name" maxlength="40" value="${escapeHtml(state.gameName)}">
       </div>
       <div class="field">
-        <label>목표 차이 개수 <span class="sub">(5~10개 권장)</span> — <span class="slider-val" id="cnt-val">${state.targetCount}개</span></label>
-        <input type="range" id="cnt" min="5" max="10" step="1" value="${state.targetCount}">
-      </div>
-      <div class="field">
-        <label>탐지 민감도 <span class="sub">(민감할수록 작은 차이도 잡아냅니다)</span> — <span class="slider-val" id="sens-val">${state.sensitivity}</span></label>
-        <input type="range" id="sens" min="10" max="95" step="1" value="${state.sensitivity}">
+        <label>틀린 부분 개수 — <span class="slider-val" id="cnt-val">${state.targetCount}개</span></label>
+        <input type="range" id="cnt" min="1" max="20" step="1" value="${state.targetCount}">
       </div>
       <div class="field">
         <label>제한 시간</label>
@@ -670,10 +666,6 @@ function renderTeacherSetup(){
   document.getElementById('cnt').oninput = (e)=>{
     state.targetCount = parseInt(e.target.value);
     document.getElementById('cnt-val').textContent = state.targetCount+'개';
-  };
-  document.getElementById('sens').oninput = (e)=>{
-    state.sensitivity = parseInt(e.target.value);
-    document.getElementById('sens-val').textContent = state.sensitivity;
   };
   function checkReady(){
     const btn = document.getElementById('analyze');
@@ -830,7 +822,8 @@ function renderTeacherReview(){
     <a class="link-back" id="back">${editing? '← 목록으로' : '← 다시 업로드'}</a>
     <div class="card" style="margin-top:12px;">
       <h2>${editing? '오류 영역 수정' : '3. 자동 감지 결과 확인 · 수정'}</h2>
-      ${editing? `<div class="field"><label>게임 제목</label><input type="text" id="edit-name" maxlength="40" value="${escapeHtml(state.gameName)}"></div>` : ''}
+      ${editing? `<div class="field"><label>게임 제목</label><input type="text" id="edit-name" maxlength="40" value="${escapeHtml(state.gameName)}"></div>
+      <div class="field"><label>제한 시간</label><div class="timeset"><input type="number" id="edit-min" min="0" max="30" value="${Math.floor(state.timeLimitSec/60)}"> 분 <input type="number" id="edit-sec" min="0" max="59" value="${state.timeLimitSec%60}"> 초</div></div>` : ''}
       <p class="lead">번호 상자가 ${editing? '저장된' : '자동으로 찾은'} 차이입니다. <b>상자를 누르면 선택</b>되고, <b>번호 칩의 ✕</b> 또는 <b>선택한 상자 삭제</b>로 지울 수 있어요. 새 영역은 <b>영역 추가 모드</b>를 켠 뒤 사진 위를 드래그하세요.${editing? '' : ' 개수가 목표보다 적거나 많으면 민감도를 조정해 다시 분석하세요.'}</p>
       <div class="toolbar">
         <span class="slider-val" id="found-count"></span>
@@ -1059,6 +1052,24 @@ async function saveGameAndShare(){
 
 /* ---------------- 완성 화면 ---------------- */
 function renderTeacherShare(){
+  if(!state.approved){
+    $app.innerHTML = `
+      <a class="link-back" id="back">← 처음으로</a>
+      <div class="card" style="margin-top:12px;">
+        <h2>게임이 저장됐어요</h2>
+        <p class="lead" style="margin-bottom:6px; font-weight:700;">${escapeHtml(state.gameName)}</p>
+        <p class="lead">선생님의 승인을 기다려 주세요.</p>
+        <div class="row" style="margin-top:16px;">
+          <button class="btn ghost" id="new-game">새 게임 만들기</button>
+          <button class="btn ghost" id="to-list">게임 목록</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('back').onclick = goHome;
+    document.getElementById('new-game').onclick = ()=>{ resetTeacherState(); state.mode='teacher-setup'; render(); };
+    document.getElementById('to-list').onclick = ()=>{ state.mode='game-list'; render(); };
+    return;
+  }
   $app.innerHTML = `
     <a class="link-back" id="back">← 처음으로</a>
     <div class="card" style="margin-top:12px;">
@@ -1257,11 +1268,13 @@ async function saveRegionEdits(){
   const nameEl = document.getElementById('edit-name');
   const name = nameEl ? nameEl.value.trim() : (state.gameName||'').trim();
   if(!name){ notify('게임 제목을 입력해 주세요.'); return; }
+  const minEl = document.getElementById('edit-min'), secEl = document.getElementById('edit-sec');
+  const timeLimitSec = (minEl && secEl) ? Math.max(10, (parseInt(minEl.value)||0)*60 + (parseInt(secEl.value)||0)) : state.timeLimitSec;
   if(btn){ btn.disabled=true; btn.textContent='저장 중...'; }
   try{
     await api('update', {
       id: state.editingId, code: state.editCode, adminPw: admin.pw,
-      name, regions: normalizeRegions(state.regions, state.workW, state.workH),
+      name, timeLimitSec, regions: normalizeRegions(state.regions, state.workW, state.workH),
     });
   }catch(err){
     console.error(err);
@@ -1319,8 +1332,7 @@ function renderStudentPlay(){
           <canvas id="modCanvas"></canvas>
         </div>
       </div>
-      <div class="hint" id="startHint">준비되면 아래 버튼을 눌러 시작하세요. 시작과 동시에 시간이 흐릅니다.</div>
-      <button class="btn coral block" id="start-btn" style="margin-top:12px;">시작하기</button>
+      <div class="hint" id="startHint" style="font-size:18px; font-weight:800; text-align:center;">3초 뒤에 시작해요!</div>
     </div>
   `;
   document.getElementById('back').onclick = ()=>{ stopTimer(); state.mode='game-list'; render(); };
@@ -1360,11 +1372,12 @@ function renderStudentPlay(){
   }
   drawBoth(false);
 
-  document.getElementById('start-btn').onclick = ()=>{
+  const startGame = ()=>{
     sfx.unlock();
     sfx.start();
-    document.getElementById('start-btn').remove();
-    document.getElementById('startHint').textContent = '수정된 사진(오른쪽/아래)에서 원본과 다른 부분을 눌러보세요. 틀리면 기회가 하나씩 줄어들어요.';
+    const hintEl = document.getElementById('startHint');
+    hintEl.style.cssText = '';
+    hintEl.textContent = '수정된 사진(오른쪽/아래)에서 원본과 다른 부분을 눌러보세요. 틀리면 기회가 하나씩 줄어들어요.';
     beginTimer(()=>{
       state.outcome = 'timeout';
       sfx.timeout();
@@ -1373,6 +1386,15 @@ function renderStudentPlay(){
     });
     enableTapping();
   };
+  // 시작하기 버튼 없이 3초 세고 자동으로 시작 (그 사이에 화면을 나가면 멈춤)
+  let left = 3;
+  const hintEl0 = document.getElementById('startHint');
+  const tick = setInterval(()=>{
+    if(state.mode !== 'student-play' || state.game !== g || !document.getElementById('startHint')){ clearInterval(tick); return; }
+    left--;
+    if(left > 0){ hintEl0.textContent = left + '초 뒤에 시작해요!'; }
+    else { clearInterval(tick); startGame(); }
+  }, 1000);
 
   function updateLivesUI(){
     const el = document.getElementById('lives-val');
